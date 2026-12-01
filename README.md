@@ -151,10 +151,12 @@ python piconew.py --print-build-py > 你的工程/build.py
 │   ├─ openocd/<版本>/
 │   ├─ sdk/<版本>/
 │   └─ toolchain/
-│       ├─ arm-none-eabi/
-│       └─ RISCV_PICO_2_3_1_0/
+│       ├─ 15_2_Rel1/             ARM（目录名取自版本清单）
+│       └─ RISCV_PICO_2_3_1_0/    RISC-V
 └─ demo/                 生成的工程
 ```
+
+工具链目录名只是版本清单里的键，改名不影响识别：是否已安装按目录中是否存在对应编译器判断。
 
 ## 配置
 

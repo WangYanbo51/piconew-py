@@ -2551,6 +2551,54 @@ def _rmtree(p):
     shutil.rmtree(str(p), onerror=onerr)
 
 
+def _has_tool(folder, names):
+    """目录里有这几个可执行文件之一（Windows 上 .exe 后缀可有可无）"""
+    d = Path(folder)
+    if not d.is_dir():
+        return False
+    want = {n.lower() for n in names}
+    try:
+        for p in d.iterdir():
+            n = p.name.lower()
+            if n.endswith(".exe"):
+                n = n[:-4]
+            if n in want:
+                return True
+    except OSError:
+        pass
+    return False
+
+
+# 工具链装在 toolchain/<清单键>/ 下，而清单键（如 15_2_Rel1）会随 SDK 版本变，
+# 目录也可能被人手动改过名。所以判断"装没装"只看目录里有没有编译器。
+_TOOLCHAIN_PROBE = {
+    "arm-toolchain": lambda d: _has_tool(d / "bin", ["arm-none-eabi-gcc"]),
+    "riscv-toolchain": lambda d: _has_tool(
+        d / "bin",
+        [
+            "riscv32-pico-elf-gcc",
+            "riscv32-unknown-elf-gcc",
+            "riscv-none-elf-gcc",
+            "riscv32-corev-elf-gcc",
+        ],
+    ),
+}
+
+
+def existing_toolchain(root, comp):
+    """已经装过这个架构的编译器就返回那个目录，不看目录名是否与清单键一致"""
+    probe = _TOOLCHAIN_PROBE.get(comp)
+    if not probe:
+        return None
+    base = Path(root) / "toolchain"
+    if not base.is_dir():
+        return None
+    for d in sorted(base.iterdir()):
+        if d.is_dir() and probe(d):
+            return d
+    return None
+
+
 def install_archive(label, url, target, cache_dir, force=False, attempts=2, prefix="", name=""):
     """下下来解到 target。返回 True 表示这次真的装了东西"""
     print("%s:" % label)
@@ -3274,6 +3322,13 @@ def do_install(
     failures = []
     for comp, label, ver, url, target in plan:
         print()
+        if not force and comp in _TOOLCHAIN_PROBE:
+            have = existing_toolchain(root, comp)
+            if have is not None:
+                print("%s:" % label)
+                print("  已经装好了：%s" % have)
+                print("  跳过（--force 重装）")
+                continue
         try:
             if comp == "sdk":
                 install_sdk(ver, target, force=force, prefix=prefix)
