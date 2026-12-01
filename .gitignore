@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# 生成物 / 缓存
+build/
+.piconew/
+.tools/
+picorc
+picorc.ps1
+last.conf
+compile_commands.json
+
+# 生成出来的示例工程（本仓库只放生成器本身）
+/demo*/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# 本地覆盖
+*.local
+.pico.local*
