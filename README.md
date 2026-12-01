@@ -127,8 +127,11 @@ python piconew.py --list-tools                       # 查看已装与缺失
 | `python build.py check` | 检查编译依赖 |
 | `python build.py info` | 显示工程信息 |
 | `python build.py clean` | 清理构建目录 |
+| `python build.py rename NAME` | 重命名工程：改目录名与 `PROJECT_NAME` |
 
 编译前检查 SDK、CMake、Ninja 与对应架构的交叉编译器。烧录优先使用 `picotool`，不可用时回退为复制 UF2 到设备卷。复位优先使用 `picotool`，失败则回退为 1200 波特率触发。
+
+`rename` 会先校验当前目录确实是本工具生成的工程（`CMakeLists.txt` 含 `project()` 与 `set(PROJECT_NAME ...)`、存在 `src/` 源文件），任何一项不满足都不会改动。改名后若存在旧的 `build/`，需先 `python build.py clean` 再编译。
 
 更新已有工程的 `build.py`：
 

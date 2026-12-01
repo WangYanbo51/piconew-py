@@ -381,6 +381,7 @@ BUILD_PY = r'''#!/usr/bin/env python3
 #    python build.py info       打印当前工程信息（板型、平台、工具链、产物等）
 #    python build.py check      检查编译依赖是否齐全（cmake / ninja / 工具链 / SDK）
 #    python build.py clean      清理 build 目录（保留 compile_commands.json）
+#    python build.py rename 新名  重命名工程：改目录名 + CMakeLists 里的 PROJECT_NAME
 #
 #  monitor 与 1200 波特率复位需要 pyserial：pip install pyserial
 # =============================================================
@@ -1361,8 +1362,35 @@ def cmd_check():
     return 0
 
 
+def stale_cache():
+    """build/ 是不是别的目录留下的（工程改名或整体搬家之后就会出现）"""
+    cache = BUILD_DIR / "CMakeCache.txt"
+    if not cache.is_file():
+        return None
+    try:
+        text = cache.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = re.search(r"^CMAKE_HOME_DIRECTORY:\w+=(.+)$", text, re.M)
+    if not m:
+        return None
+    try:
+        old = Path(m.group(1).strip()).resolve()
+        if old != ROOT.resolve():
+            return old
+    except OSError:
+        return None
+    return None
+
+
 def cmd_build():
     if not preflight():
+        return 1
+
+    old_home = stale_cache()
+    if old_home is not None:
+        err("build/ 是 %s 留下的缓存，路径已经变了" % old_home)
+        print("  先清理：python build.py clean")
         return 1
 
     cmake = find_cmake()
@@ -1587,6 +1615,135 @@ def cmd_clean():
     return 0
 
 
+# 工程名允许的字符，和生成器保持一致
+NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _project_problems():
+    """确认 build.py 确实待在一个工程目录里。有问题就不许动手改名。
+
+    返回 (CMakeLists 里的工程名, 问题列表)；问题非空表示不安全。
+    """
+    problems = []
+    cmake = ROOT / "CMakeLists.txt"
+    text = ""
+    if not cmake.is_file():
+        problems.append("没有 CMakeLists.txt")
+    else:
+        text = read_cmake()
+        if not text.strip():
+            problems.append("CMakeLists.txt 是空的")
+        elif not re.search(r"\bproject\s*\(", text):
+            problems.append("CMakeLists.txt 里没有 project(...)")
+
+    name = cmake_value("PROJECT_NAME", text) if text else ""
+    if text and not name:
+        problems.append("CMakeLists.txt 里没有 set(PROJECT_NAME ...)")
+    elif name and not NAME_RE.fullmatch(name):
+        problems.append("PROJECT_NAME 不是合法工程名：%s" % name)
+    elif name and not re.search(r"project\s*\(\s*(\$\{PROJECT_NAME\}|%s)(?=\s|\))" % re.escape(name), text):
+        problems.append("project() 没用 ${PROJECT_NAME}，不像是本工具生成的工程")
+
+    src = ROOT / "src"
+    if not src.is_dir():
+        problems.append("没有 src/ 目录")
+    else:
+        try:
+            sources = [p for p in src.iterdir() if p.suffix.lower() in (".c", ".cpp")]
+        except OSError:
+            sources = []
+        if not sources:
+            problems.append("src/ 下没有 .c / .cpp 源文件")
+
+    if not (ROOT / "build.py").is_file():
+        problems.append("没有 build.py")
+
+    if ROOT.parent == ROOT:
+        problems.append("当前目录是根目录，拒绝改名")
+    return name, problems
+
+
+def cmd_rename(new):
+    if not new:
+        err("用法：python build.py rename 新工程名")
+        return 2
+
+    print("验证工程目录：%s" % ROOT)
+    old, problems = _project_problems()
+    if problems:
+        for p in problems:
+            print("  ✗ %s" % p)
+        err("这不是一个完整的工程目录，未做任何修改")
+        return 1
+    print("  ✓ CMakeLists.txt / src/ / build.py 齐全")
+    print("  ✓ PROJECT_NAME = %s" % old)
+
+    if not NAME_RE.fullmatch(new):
+        err("新工程名只能包含字母、数字、下划线和连字符")
+        return 2
+    if new == old:
+        print("工程名已经是 %s，不用改" % new)
+        return 0
+
+    target = ROOT.parent / new
+    if target.exists():
+        err("目标目录已存在：%s" % target)
+        return 1
+    if ROOT.name != old:
+        warn("目录名 %s 与 PROJECT_NAME %s 不一致，这次统一改成 %s" % (ROOT.name, old, new))
+
+    text = read_cmake()
+    new_text, n = re.subn(
+        r"set\(\s*PROJECT_NAME\s+[^\)\s]+\s*\)", "set(PROJECT_NAME %s)" % new, text, count=1
+    )
+    if n != 1:
+        err("CMakeLists.txt 里的 set(PROJECT_NAME ...) 替换失败，未做任何修改")
+        return 1
+
+    print()
+    print("将要执行：")
+    print("  目录            %s -> %s" % (ROOT.name, new))
+    print("  CMakeLists.txt  PROJECT_NAME %s -> %s" % (old, new))
+
+    # 先把进程的当前目录挪出去，否则 Windows 上目录被占用改不了名
+    try:
+        os.chdir(str(ROOT.parent))
+    except OSError as e:
+        err("进不去父目录 %s：%s" % (ROOT.parent, e))
+        return 1
+    try:
+        os.rename(str(ROOT), str(target))
+    except OSError as e:
+        err("目录改名失败：%s" % e)
+        print("  有终端正停在这个目录里时 Windows 会拒绝改名。先退到上一级再试：")
+        print('    cd "%s"' % ROOT.parent)
+        print('    python "%s" rename %s' % (ROOT / "build.py", new))
+        return 1
+
+    try:
+        with open(str(target / "CMakeLists.txt"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_text)
+    except OSError as e:
+        try:
+            os.rename(str(target), str(ROOT))
+        except OSError:
+            pass
+        err("写 CMakeLists.txt 失败：%s（目录名已改回）" % e)
+        return 1
+
+    print()
+    ok("已改名为 %s" % new)
+    print("  目录    %s" % target)
+    if (target / "build").is_dir():
+        print("  build/ 里记的是旧路径，编译前先清掉：")
+        print('    cd "%s" && python build.py clean' % target)
+    else:
+        print("接着执行：")
+        print('  cd "%s"' % target)
+        print("  python build.py")
+    return 0
+
+
 def print_usage():
     print(
         """build.py —— 编译 / 烧录 / 串口
@@ -1599,6 +1756,7 @@ def print_usage():
   python build.py info       工程信息
   python build.py check      检查编译依赖
   python build.py clean      清理 build/
+  python build.py rename NAME  重命名工程（改目录名与 PROJECT_NAME）
 
 环境变量：
   PICO_SDK_PATH                SDK 路径，默认 <工具根>/sdk/<版本>
@@ -1644,6 +1802,8 @@ def main(argv):
         return cmd_check()
     if cmd == "clean":
         return cmd_clean()
+    if cmd in ("rename", "mv"):
+        return cmd_rename(argv[2] if len(argv) > 2 else "")
 
     err("未知命令：%s（用 python build.py help 查看用法）" % cmd)
     return 2
@@ -1964,6 +2124,7 @@ python build.py monitor    # 看串口输出
 python build.py info       # 打印当前工程信息
 python build.py check      # 检查编译依赖是否齐全
 python build.py clean      # 清理
+python build.py rename 新名  # 重命名工程（改目录名与 PROJECT_NAME）
 ```
 
 编译只用 `<工程根目录>/toolchain` 里的编译器，系统全局装的 arm-none-eabi-gcc
