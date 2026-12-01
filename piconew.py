@@ -1797,10 +1797,20 @@ def _project_problems():
     return name, problems
 
 
-def cmd_rename(new):
-    """只改 CMakeLists.txt 里的 PROJECT_NAME，不动文件夹名
+def _readme_with_new_title(text, old, new):
+    """把 README 的一级标题从旧名换成新名，返回 (新全文, 替换次数)
 
-    文件夹名是用户自己的事：可能有快捷方式、终端窗口、git 远端路径指着它，
+    只认第一处行首的「# 旧名」。正文里出现的同名文字可能是硬件型号或普通措辞
+    （工程叫 oled，正文里写「OLED 屏」），跟着一起替换就是破坏内容。
+    """
+    pat = re.compile(r"^#[ \t]+" + re.escape(old) + r"(?=\s|$)", re.M)
+    return re.subn(pat, "# " + new, text, count=1)
+
+
+def cmd_rename(new):
+    """改 CMakeLists.txt 里的 PROJECT_NAME，并同步 README 的一级标题
+
+    文件夹名不动：它可能有快捷方式、终端窗口、git 远端路径指着，
     工具悄悄搬目录只会让人找不到东西。
     """
     if not new:
@@ -1832,13 +1842,29 @@ def cmd_rename(new):
         err("CMakeLists.txt 里的 set(PROJECT_NAME ...) 替换失败，未做任何修改")
         return 1
 
+    readme = ROOT / "README.md"
+    readme_new, readme_hit = "", 0
+    if readme.is_file():
+        try:
+            rtext = readme.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            rtext = ""
+        if rtext:
+            readme_new, readme_hit = _readme_with_new_title(rtext, old, new)
+
     print()
-    print("要改的只有 CMakeLists.txt：")
-    print("  PROJECT_NAME   %s -> %s" % (old, new))
-    if ROOT.name == new:
-        print("  文件夹名       %s（本来就一致）" % ROOT.name)
+    print("要改的文件：")
+    print("  CMakeLists.txt  PROJECT_NAME   %s -> %s" % (old, new))
+    if readme_hit:
+        print("  README.md       标题           # %s -> # %s" % (old, new))
+    elif readme.is_file():
+        print("  README.md       没有「# %s」标题，跳过" % old)
     else:
-        print("  文件夹名       %s（保持不变，要改请自己重命名目录）" % ROOT.name)
+        print("  README.md       没有这个文件，跳过")
+    if ROOT.name == new:
+        print("  文件夹名        %s（本来就一致，不动）" % ROOT.name)
+    else:
+        print("  文件夹名        %s（不动，要改请自己重命名目录）" % ROOT.name)
 
     try:
         with open(str(ROOT / "CMakeLists.txt"), "w", encoding="utf-8", newline="\n") as f:
@@ -1847,8 +1873,18 @@ def cmd_rename(new):
         err("写 CMakeLists.txt 失败：%s" % e)
         return 1
 
+    if readme_hit:
+        try:
+            with open(str(readme), "w", encoding="utf-8", newline="\n") as f:
+                f.write(readme_new)
+        except OSError as e:
+            # 工程名已经落到 CMakeLists 里了，README 只是文字，别让整个命令算失败
+            warn("README.md 写不进去：%s（CMakeLists.txt 已经改好）" % e)
+
     print()
     ok("PROJECT_NAME 已改为 %s" % new)
+    if readme_hit:
+        print("  README.md 标题同步改成 %s" % new)
     if (ROOT / "build").is_dir():
         print("  build/ 里还留着旧名字的产物，编译前先清掉：")
         print("    python build.py clean")
