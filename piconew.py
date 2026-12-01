@@ -1589,26 +1589,25 @@ def cmd_clean():
 
 def print_usage():
     print(
-        """build.py —— Pico 工程构建 / 烧录 / 串口工具
+        """build.py —— 编译 / 烧录 / 串口
 
-用法：
+命令：
   python build.py            编译
   python build.py flash      编译并烧录
-  python build.py reset      只把板子复位进 BOOTSEL
-  python build.py monitor    看串口输出（Ctrl+C 退出）
-  python build.py info       打印当前工程信息
-  python build.py check      检查编译依赖（cmake / ninja / 工具链 / SDK）
-  python build.py clean      清理 build 目录
+  python build.py reset      复位进 BOOTSEL
+  python build.py monitor    串口监视（Ctrl+C 退出）
+  python build.py info       工程信息
+  python build.py check      检查编译依赖
+  python build.py clean      清理 build/
 
 环境变量：
-  PICO_SDK_PATH     SDK 路径，默认 <工具根>/sdk/<版本>（再用旧布局 pico-sdk 兜底）
-  PICO_TOOLS_ROOT   工具根目录，默认向上找到的 .tools
+  PICO_SDK_PATH                SDK 路径，默认 <工具根>/sdk/<版本>
+  PICO_TOOLS_ROOT              工具根目录，默认向上找到的 .tools
   PICO_ALLOW_SYSTEM_TOOLCHAIN=1
-                    允许用系统全局装的 cmake / ninja / 编译器（默认只用本地目录里的）
-  可选依赖          pyserial（monitor / 1200 波特率复位需要；没装也能刷固件，
-                    Windows 下靠注册表定位串口，复位只用 picotool）
+                               允许用系统全局的 cmake / ninja / 编译器
 
-缺工具时在生成器目录执行：python piconew.py --install-tools"""
+可选依赖：pyserial（monitor 用；没装也能烧录，复位改用 picotool）
+缺工具：python piconew.py --install-tools"""
     )
 
 
@@ -1844,38 +1843,38 @@ GITIGNORE = """build/
 *.map
 """
 
-USAGE = """piconew —— 快速创建 Pico SDK 工程（Python 版）
-
-用法：
-  python piconew.py                       交互式创建
-  python piconew.py 工程名                 指定名字，其余交互
-  python piconew.py 工程名 --board pico2 --lang cpp --stdio usb --libs i2c,spi --starter blink
-  python piconew.py 工程名 --board pico2 --arch riscv --lang cpp
-  python piconew.py 工程名 --default        六项全部使用默认方案，不提问
-  python piconew.py --install-tools         装工具链（自带下载器，自动挑最快的下载源）
-
-工具只从工程根目录下的 .tools 里取，不用系统全局装的那一份。启动时若发现
-缺 SDK / 工具链 / pioasm / picotool，会当场问你要不要下载安装。
-
-交互流程第一步可选「创建方案」：
-  上次的方案    复用上一次成功创建的选项（记在 last.conf）
-  默认方案      Pico 2 / ARM / C++ / USB 串口 / 不选功能库 / 空模板
-  逐项选择      依次问开发板、内核架构、语言、串口、功能库、起始代码
+USAGE = """piconew —— 创建 Pico SDK 工程、管理本地工具链
 
 选项：
-  --board    pico2 | pico2_w | pico | pico_w      开发板
-  --arch     arm | riscv                          内核架构（仅 RP2350 板可用 riscv）
-  --lang     c | cpp                              源文件语言
-  --stdio    usb | uart | both | none             串口输出方式
-  --libs     i2c,spi,pwm,adc,uart,multicore,float,pio   功能库（逗号分隔）
-  --starter  blink | serial | pio | empty         起始代码
-  --default  六项全部使用默认方案（Pico 2 / ARM / C++ / USB / 无库 / 空模板）
-             仅用于完全不指定选项的场合，不能与上面的选项参数同时使用
-  --print-build-py   只把 build.py 内容打印到 stdout（给已有工程升级用）
-  -h, --help 显示本帮助
+  -h, --help          显示本帮助
+  --install-tools     安装或补齐工具（加 --help 看安装选项）
+  --list-tools        列出已装工具与缺失项
+  --print-build-py    输出 build.py 到 stdout（升级已有工程用）
+
+生成参数：
+  --board BOARD       开发板    pico2 | pico2_w | pico | pico_w       默认 pico2
+  --arch ARCH         内核      arm | riscv                          默认 arm
+  --lang LANG         语言      c | cpp                              默认 cpp
+  --stdio MODE        串口      usb | uart | both | none             默认 usb
+  --libs LIST         功能库    逗号分隔，可为空                      默认空
+  --starter NAME      起始代码  blink | serial | pio | empty         默认 empty
+  --default           六项全用默认值、不提问（不能与上面六项同用）
+
+用法：
+  python piconew.py                                 交互式创建
+  python piconew.py demo --default                  六项全默认
+  python piconew.py demo --board pico --lang c      只给部分，其余交互
+  python piconew.py demo --board pico2 --arch riscv --libs i2c,spi
+  python piconew.py --install-tools                 装工具
+  python piconew.py --list-tools                    看装了哪些工具
+  python piconew.py --print-build-py > demo/build.py
+
+libs 可选：i2c spi pwm adc uart multicore float pio
+riscv 仅 RP2350（pico2 / pico2_w）可用；工程建在 PICO_ROOT 下。
+工具只从 <PICO_ROOT>/.tools 取，不用系统全局装的那份。
 
 环境变量：
-  PICO_ROOT        工程根目录，默认 D:\\pico_project（Windows）/ ~/pico（其他平台）
+  PICO_ROOT        工程根目录，默认 D:\\pico_project / ~/pico
   PICO_SDK_PATH    SDK 路径，默认 <PICO_ROOT>/.tools/sdk/<版本>
   PICO_TOOLS_ROOT  工具根目录，默认 <PICO_ROOT>/.tools
   PICO_ALLOW_SYSTEM_TOOLCHAIN=1
@@ -3077,43 +3076,37 @@ def write_picorc(root, sdk_version, platform_key, out_dir=None):
     return out
 
 
-INSTALL_USAGE = """piconew --install-tools —— 把工具装进 .tools（自带下载器）
+INSTALL_USAGE = """piconew --install-tools —— 安装编译工具到 .tools
+
+选项：
+  --only LIST        只装这些组件，逗号分隔
+  --with-sdk         连 Pico SDK 一起装
+  --with-openocd     连 OpenOCD 一起装
+  --no-COMPONENT     跳过某个组件，如 --no-sdk
+  --sdk-version V    SDK 版本，默认取清单里最新的
+  --dir PATH         安装目录，默认 %s
+  --mirror MODE      auto（测速挑最快，默认）| none | 加速前缀
+  --direct           等同 --mirror none
+  --platform KEY     平台：%s
+  --retry N          下载重试次数，默认 2
+  --refresh          重新拉版本清单，不用缓存
+  --force            已装的也重装
+  --dry-run          只列计划，不下载
+  --rc               同时把工具写进 shell 配置
+  -h, --help         显示本帮助
+
+组件：sdk arm-toolchain riscv-toolchain pico-sdk-tools picotool openocd cmake ninja
 
 用法：
-  python piconew.py --install-tools                     装齐编译要用的工具
-  python piconew.py --install-tools --with-sdk          连 Pico SDK 一起装
-  python piconew.py --install-tools --with-openocd      连 OpenOCD 一起装（调试用）
-  python piconew.py --install-tools --only arm-toolchain,pico-sdk-tools,picotool
-  python piconew.py --install-tools --sdk-version 2.3.1 指定 SDK 版本
-  python piconew.py --install-tools --mirror auto       自动挑最快的下载源（默认）
-  python piconew.py --install-tools --direct            强制直连 GitHub
-  python piconew.py --install-tools --dry-run           只列出要下载什么，不落盘
-  python piconew.py --install-tools --list              列出当前装了什么、还缺什么
+  python piconew.py --install-tools                              装齐
+  python piconew.py --install-tools --with-sdk                   连 SDK
+  python piconew.py --install-tools --only arm-toolchain,ninja   只装指定组件
+  python piconew.py --install-tools --dry-run                    先看要下什么
+  python piconew.py --install-tools --force --only cmake         重装 cmake
 
-组件名：
-  sdk / arm-toolchain / riscv-toolchain / pico-sdk-tools / picotool /
-  openocd / cmake / ninja
-
-本命令自己的选项：
-  --dir PATH        安装目录，默认 %s
-  --mirror auto      auto（逐个测速挑最快）| none（直连）| 自定义前缀
-  --direct          等价于 --mirror none
-  --sdk-version V   指定 SDK 版本，默认取清单里最新的
-  --platform KEY    手动指定平台：%s
-  --rc              装完顺手写进 shell 配置（默认只生成 picorc，不改配置）
-  --refresh         重新拉版本清单，不用本地缓存
-  --retry N         下载失败重试次数，默认 2（重跑会从断点续传）
-  --force           已装过的组件重装
-  -h, --help        显示本帮助
-
-下载地址从哪来：版本清单 versionBundles.json 和 supportedToolchains.ini
-（Pico VS Code 扩展发布的元数据，取一次缓存在 <目录>\\.piconew\\meta），
-下载地址按清单拼，pico-sdk-tools 那三个走 releases/latest/download 直链，
-所以默认一次 GitHub API 都不用，也就不会撞 60 次/小时的限流。
-
-工具装到 %s，build.py 会自动把它们接进 PATH；
-要让当前终端也能直接敲 cmake / ninja / picotool，见命令最后打印的 picorc 用法。
-""" % (TOOLS_DIR, "、".join(PLATFORMS), TOOLKIT_DIR)
+装到 %s，build.py 会自动接进 PATH。
+已装的会跳过，中断后重跑从断点续传；用 --force 强制重装。
+""" % (TOOLS_DIR, "、".join(PLATFORMS), TOOLS_DIR)
 
 
 def cmd_install_tools(argv):
@@ -3191,7 +3184,7 @@ def cmd_install_tools(argv):
         elif a in ("--quiet", "-q"):
             quiet = True
         elif a in ("--list", "--status"):
-            return cmd_tools_status(root)
+            die("--list 已独立成单独选项：python piconew.py --list-tools")
         else:
             die("不认识的参数：%s（用 --help 看用法）" % a)
         i += 1
@@ -3240,13 +3233,13 @@ def cmd_tools_status(root):
                 print("  %-10s %s" % (label, p))
         else:
             print("  %-10s 未安装" % label)
-    print()
+    print("  编译器：")
     for arch, name in (("arm", "ARM"), ("riscv", "RISC-V")):
         gcc = local_compiler(arch)
-        print("  %s 编译器  %s" % (name, gcc if gcc else "未安装"))
+        print("    %-8s %s" % (name, gcc if gcc else "未安装"))
         sysg = system_compiler(arch)
         if sysg and not gcc:
-            print("     （系统里有 %s，但按约定不用）" % sysg)
+            print("    %-8s 系统里有 %s，按约定不用" % ("", sysg))
     return 0
 
 
@@ -3472,6 +3465,22 @@ def main(argv):
         sys.stderr.reconfigure(encoding="utf-8")
     except Exception:
         pass
+
+    # 工具清单单独一个开关，不挂在 --install-tools 后面
+    if "--list-tools" in argv:
+        rest = [a for a in argv if a != "--list-tools"]
+        root = TOOLS_DIR
+        i = 0
+        while i < len(rest):
+            if rest[i] == "--dir" and i + 1 < len(rest):
+                root = Path(rest[i + 1]).expanduser()
+                i += 2
+                continue
+            if rest[i] in ("-h", "--help"):
+                print(USAGE)
+                return 0
+            die("--list-tools 只接受 --dir PATH，多余的参数：%s" % rest[i])
+        return cmd_tools_status(root)
 
     # 工具链安装：还没 SDK 也要能跑，所以在解析工程参数之前分流。
     # 主形式是 --install-tools，旧写法 install-tools 仍然认。

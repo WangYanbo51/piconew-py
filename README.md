@@ -67,6 +67,8 @@ python piconew.py myproj --default
 
 `--arch riscv` 仅适用于 RP2350 板型。`--default` 不能与其他选项同时使用。
 
+其他命令：`--list-tools` 查看已装工具与缺失项，`--print-build-py` 输出 `build.py` 供已有工程升级。
+
 起始模板：
 
 | 模板 | 内容 |
@@ -83,8 +85,8 @@ python piconew.py --install-tools                    # 编译所需组件
 python piconew.py --install-tools --with-sdk         # 含 Pico SDK
 python piconew.py --install-tools --with-openocd     # 含 OpenOCD
 python piconew.py --install-tools --only ninja,cmake # 指定组件
-python piconew.py --install-tools --list             # 查看已装与缺失
 python piconew.py --install-tools --dry-run          # 只列出下载计划
+python piconew.py --list-tools                       # 查看已装与缺失
 ```
 
 组件名：`sdk`、`arm-toolchain`、`riscv-toolchain`、`pico-sdk-tools`、`picotool`、`openocd`、`cmake`、`ninja`。
