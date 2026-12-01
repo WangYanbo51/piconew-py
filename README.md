@@ -127,11 +127,13 @@ python piconew.py --list-tools                       # 查看已装与缺失
 | `python build.py check` | 检查编译依赖 |
 | `python build.py info` | 显示工程信息 |
 | `python build.py clean` | 清理构建目录 |
-| `python build.py rename NAME` | 重命名工程：改目录名与 `PROJECT_NAME` |
+| `python build.py rename NAME` | 改工程名（只改 `PROJECT_NAME`，文件夹名自己改） |
 
 编译前检查 SDK、CMake、Ninja 与对应架构的交叉编译器。烧录优先使用 `picotool`，不可用时回退为复制 UF2 到设备卷。复位优先使用 `picotool`，失败则回退为 1200 波特率触发。
 
-`rename` 会先校验当前目录确实是本工具生成的工程（`CMakeLists.txt` 含 `project()` 与 `set(PROJECT_NAME ...)`、存在 `src/` 源文件），任何一项不满足都不会改动。改名后若存在旧的 `build/`，需先 `python build.py clean` 再编译。
+`rename` 会先校验当前目录确实是本工具生成的工程（`CMakeLists.txt` 含 `project()` 与 `set(PROJECT_NAME ...)`、存在 `src/` 源文件），任何一项不满足都不会改动。它只改 `CMakeLists.txt` 里的 `PROJECT_NAME`，不移动文件夹——目录名涉及终端窗口、快捷方式和 git 远端路径，交给用户自己改。改名后若存在旧的 `build/`，先 `python build.py clean` 再编译。
+
+CMake 配置失败时，完整输出写在 `build/cmake-configure.log`，终端只回显最后 20 行并给出最常见的成因判断。工具目录（`.tools`）找不到时直接报一条总账，不再等到 CMake 才失败：可以设 `PICO_TOOLS_ROOT`，或把 `piconew.py` 放到工程所在目录跑 `--install-tools`。
 
 更新已有工程的 `build.py`：
 

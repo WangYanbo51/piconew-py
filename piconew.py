@@ -381,7 +381,7 @@ BUILD_PY = r'''#!/usr/bin/env python3
 #    python build.py info       打印当前工程信息（板型、平台、工具链、产物等）
 #    python build.py check      检查编译依赖是否齐全（cmake / ninja / 工具链 / SDK）
 #    python build.py clean      清理 build 目录（保留 compile_commands.json）
-#    python build.py rename 新名  重命名工程：改目录名 + CMakeLists 里的 PROJECT_NAME
+#    python build.py rename 新名  改工程名：只改 CMakeLists 的 PROJECT_NAME，目录名自己改
 #
 #  monitor 与 1200 波特率复位需要 pyserial：pip install pyserial
 # =============================================================
@@ -418,13 +418,22 @@ def toolkit_root():
     所有工具都收在 <工程根>/.tools 这一个地方（不碰系统 PATH）：
       .tools/toolchain/<triple>/bin   .tools/cmake/<版本>/bin   .tools/ninja/<版本>
       .tools/picotool/<版本>/picotool .tools/pioasm/<版本>/pioasm   .tools/sdk/<版本>
+
+    查找顺序：PICO_TOOLS_ROOT → 从工程目录逐级往上找 .tools（一直找到盘符根）
+    → 工程目录自己 → ~/.pico-sdk。逐级往上而不是只认上一级，是为了工程被挪到
+    子目录里（projects/xxx/工程名）之后仍然找得到同一份工具。
     """
     env = os.environ.get("PICO_TOOLS_ROOT")
     if env:
         p = Path(env)
         if p.is_dir():
             return p
-    bases = (ROOT.parent, ROOT.parent.parent, ROOT, Path.home() / ".pico-sdk")
+    bases = []
+    cur = ROOT
+    while cur.parent != cur:  # ROOT, ROOT.parent, ... 一直到盘符根
+        bases.append(cur)
+        cur = cur.parent
+    bases.append(Path.home() / ".pico-sdk")
     for c in bases:
         t = c / TOOLS_DIRNAME
         if _looks_like_toolkit(t):
@@ -922,13 +931,32 @@ def sdk_version():
     return ".".join(nums)
 
 
+def generator_py():
+    """生成器 piconew.py 在哪儿？找不到就返回 None（工程可能已经被单独拷走）"""
+    for c in (ROOT.parent, ROOT.parent.parent, ROOT):
+        p = c / "piconew.py"
+        if p.is_file():
+            return p
+    return None
+
+
 def hint_local_tools():
-    # piconew 自带下载器，一条命令装齐，优先推荐这条
     root = toolkit_root() or ROOT.parent
+    gen = generator_py()
+    if gen:
+        # piconew 自带下载器，一条命令装齐，优先推荐这条
+        return (
+            "一键装齐（自动选最快的下载源，带断点续传）：\n"
+            '        python "%s" --install-tools\n'
+            "        工具会落到 %s，build.py 会自动找到" % (gen, root)
+        )
+    # 工程被单独拷走了：生成器不在附近，只能靠环境变量或系统工具兜底
     return (
-        "一键装齐（自动选最快的下载源，带断点续传）："
-        "在生成器目录执行 python piconew.py --install-tools\n"
-        "        工具会落到 %s，build.py 会自动找到" % root
+        "找不到工具目录，按顺序试：\n"
+        "        1) 设 PICO_TOOLS_ROOT 指向已有 .tools 的绝对路径\n"
+        '        2) 把 piconew.py 拷到 %s，跑 python piconew.py --install-tools\n'
+        "        3) 装系统版 cmake/ninja/编译器，再设 PICO_ALLOW_SYSTEM_TOOLCHAIN=1"
+        % ROOT.parent
     )
 
 
@@ -1014,6 +1042,20 @@ def preflight():
     desc = platform or "未设置（按 ARM 处理）"
     problems = []
 
+    root = toolkit_root()
+    if not root:
+        # 连工具目录都没有，逐项报只会报出一堆相同的话，直接给一条总账
+        problems.append(
+            ("没找到工具目录 .tools —— cmake / ninja / 编译器 / SDK 都在里面", hint_local_tools())
+        )
+        err("编译前检查没通过：")
+        for i, (msg, hint) in enumerate(problems, 1):
+            print("  %d) %s" % (i, msg), file=sys.stderr, flush=True)
+            print("     → %s" % hint, file=sys.stderr, flush=True)
+        print("", file=sys.stderr, flush=True)
+        print("工程 %s，平台 %s。" % (cmake_value("PROJECT_NAME") or ROOT.name, desc), file=sys.stderr)
+        return False
+
     # 1) SDK
     if not SDK_DIR.is_dir():
         problems.append(("找不到 Pico SDK：%s" % SDK_DIR, hint_sdk()))
@@ -1071,6 +1113,7 @@ def preflight():
         print("  %d) %s" % (i, msg), file=sys.stderr, flush=True)
         print("     → %s" % hint, file=sys.stderr, flush=True)
     print("", file=sys.stderr, flush=True)
+    print("  工具目录  %s" % root, file=sys.stderr, flush=True)
     print(
         "工程 %s，平台 %s，缺 %d 项。装好后再执行一次即可。"
         % (cmake_value("PROJECT_NAME") or ROOT.name, desc, len(problems)),
@@ -1383,6 +1426,56 @@ def stale_cache():
     return None
 
 
+# CMake 的报错五花八门，这里只认最常见的几种，命中就给一句人话
+_CMAKE_ERRORS = (
+    (
+        "No CMAKE_C_COMPILER could be found",
+        "找不到 C 编译器。工具链没接上：确认 .tools/toolchain/*/bin 里有 arm-none-eabi-gcc，"
+        "或用 PICO_TOOLCHAIN_PATH 指过去",
+    ),
+    (
+        "No CMAKE_CXX_COMPILER could be found",
+        "找不到 C++ 编译器。同上，看工具链目录是否完整（要含 g++）",
+    ),
+    (
+        "is not able to compile a simple test program",
+        "编译器跑不起来。多半是工具链文件不全（少了 binutils / libc），重装工具链",
+    ),
+    (
+        "Could not find toolchain file",
+        "SDK 路径不对。PICO_SDK_PATH 指向的目录里没有 external/pico_sdk_import.cmake",
+    ),
+    (
+        "does not appear to contain CMakeLists.txt",
+        "没找到 CMakeLists.txt。build.py 放错目录了？",
+    ),
+    (
+        'build program corresponding to "Ninja"',
+        "ninja 不在工具目录里。用 piconew.py --install-tools 装上，或先 clean 再试",
+    ),
+    (
+        "Could not create named generator",
+        "CMake 生成器不可用（通常还是 ninja 没装好）。装好后执行 python build.py clean",
+    ),
+    (
+        "Unknown PICO_PLATFORM",
+        "SDK 不认这个平台：SDK 版本太旧，RP2350 需要 2.x",
+    ),
+    (
+        "not supported by this SDK",
+        "SDK 不认这个平台或板型：SDK 版本太旧，RP2350 需要 2.x",
+    ),
+)
+
+
+def diagnose_cmake(text):
+    hits = []
+    for key, tip in _CMAKE_ERRORS:
+        if key.lower() in text.lower() and tip not in hits:
+            hits.append(tip)
+    return hits
+
+
 def cmd_build():
     if not preflight():
         return 1
@@ -1418,9 +1511,38 @@ def cmd_build():
         elif IS_WIN:
             warn("没装 ninja，交给 CMake 挑默认生成器；报错就用 --install-tools 装上")
 
-    print("配置 ...")
-    if subprocess.run(cmd, env=env).returncode != 0:
-        err("CMake 配置失败")
+    print("配置 ...", flush=True)
+    # 输出全进日志：配置成功时没必要刷屏，失败时才有东西可查
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    log = BUILD_DIR / "cmake-configure.log"
+    try:
+        with open(str(log), "w", encoding="utf-8", errors="replace") as f:
+            f.write("> %s\n\n" % " ".join(cmd))
+            f.flush()
+            rc = subprocess.run(cmd, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
+    except OSError as e:
+        err("起不了 cmake：%s" % e)
+        print("  cmake  %s" % (cmake or "（没找到）"))
+        return 1
+    if rc != 0:
+        text = ""
+        try:
+            text = log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+        err("CMake 配置失败（退出码 %d）" % rc)
+        tail = [l for l in text.splitlines() if l.strip()][-20:]
+        if tail:
+            print("  --- cmake 最后 20 行 ---", file=sys.stderr)
+            for l in tail:
+                print("  " + l, file=sys.stderr)
+        tips = diagnose_cmake(text)
+        if tips:
+            print("  --- 判断 ---", file=sys.stderr)
+            for t in tips:
+                print("  ! %s" % t, file=sys.stderr)
+        print("  完整日志：%s" % log, file=sys.stderr)
+        print("  依赖自检：python build.py check", file=sys.stderr)
         return 1
 
     gen_cdb()
@@ -1476,6 +1598,18 @@ def cmd_flash():
     ok("完成，板子会自动重启运行新固件")
     print()
     print("看串口：python build.py monitor")
+    return 0
+
+
+def cmd_reset():
+    """只把板子复位进 BOOTSEL，不编译也不烧录（手动拖 uf2 时用）"""
+    mount = ensure_bootsel()
+    if not mount:
+        return 1
+    print()
+    ok("板子在 BOOTSEL：%s" % mount)
+    print("  手动烧录：把 build/*.uf2 拖进去")
+    print("  命令行烧录：python build.py flash")
     return 0
 
 
@@ -1659,11 +1793,16 @@ def _project_problems():
         problems.append("没有 build.py")
 
     if ROOT.parent == ROOT:
-        problems.append("当前目录是根目录，拒绝改名")
+        problems.append("当前目录是根目录，拒绝改工程名")
     return name, problems
 
 
 def cmd_rename(new):
+    """只改 CMakeLists.txt 里的 PROJECT_NAME，不动文件夹名
+
+    文件夹名是用户自己的事：可能有快捷方式、终端窗口、git 远端路径指着它，
+    工具悄悄搬目录只会让人找不到东西。
+    """
     if not new:
         err("用法：python build.py rename 新工程名")
         return 2
@@ -1685,13 +1824,6 @@ def cmd_rename(new):
         print("工程名已经是 %s，不用改" % new)
         return 0
 
-    target = ROOT.parent / new
-    if target.exists():
-        err("目标目录已存在：%s" % target)
-        return 1
-    if ROOT.name != old:
-        warn("目录名 %s 与 PROJECT_NAME %s 不一致，这次统一改成 %s" % (ROOT.name, old, new))
-
     text = read_cmake()
     new_text, n = re.subn(
         r"set\(\s*PROJECT_NAME\s+[^\)\s]+\s*\)", "set(PROJECT_NAME %s)" % new, text, count=1
@@ -1701,46 +1833,27 @@ def cmd_rename(new):
         return 1
 
     print()
-    print("将要执行：")
-    print("  目录            %s -> %s" % (ROOT.name, new))
-    print("  CMakeLists.txt  PROJECT_NAME %s -> %s" % (old, new))
-
-    # 先把进程的当前目录挪出去，否则 Windows 上目录被占用改不了名
-    try:
-        os.chdir(str(ROOT.parent))
-    except OSError as e:
-        err("进不去父目录 %s：%s" % (ROOT.parent, e))
-        return 1
-    try:
-        os.rename(str(ROOT), str(target))
-    except OSError as e:
-        err("目录改名失败：%s" % e)
-        print("  有终端正停在这个目录里时 Windows 会拒绝改名。先退到上一级再试：")
-        print('    cd "%s"' % ROOT.parent)
-        print('    python "%s" rename %s' % (ROOT / "build.py", new))
-        return 1
+    print("要改的只有 CMakeLists.txt：")
+    print("  PROJECT_NAME   %s -> %s" % (old, new))
+    if ROOT.name == new:
+        print("  文件夹名       %s（本来就一致）" % ROOT.name)
+    else:
+        print("  文件夹名       %s（保持不变，要改请自己重命名目录）" % ROOT.name)
 
     try:
-        with open(str(target / "CMakeLists.txt"), "w", encoding="utf-8", newline="\n") as f:
+        with open(str(ROOT / "CMakeLists.txt"), "w", encoding="utf-8", newline="\n") as f:
             f.write(new_text)
     except OSError as e:
-        try:
-            os.rename(str(target), str(ROOT))
-        except OSError:
-            pass
-        err("写 CMakeLists.txt 失败：%s（目录名已改回）" % e)
+        err("写 CMakeLists.txt 失败：%s" % e)
         return 1
 
     print()
-    ok("已改名为 %s" % new)
-    print("  目录    %s" % target)
-    if (target / "build").is_dir():
-        print("  build/ 里记的是旧路径，编译前先清掉：")
-        print('    cd "%s" && python build.py clean' % target)
+    ok("PROJECT_NAME 已改为 %s" % new)
+    if (ROOT / "build").is_dir():
+        print("  build/ 里还留着旧名字的产物，编译前先清掉：")
+        print("    python build.py clean")
     else:
-        print("接着执行：")
-        print('  cd "%s"' % target)
-        print("  python build.py")
+        print("  接着编译：python build.py")
     return 0
 
 
@@ -1756,7 +1869,7 @@ def print_usage():
   python build.py info       工程信息
   python build.py check      检查编译依赖
   python build.py clean      清理 build/
-  python build.py rename NAME  重命名工程（改目录名与 PROJECT_NAME）
+  python build.py rename NAME  改工程名（只改 PROJECT_NAME，目录名自己改）
 
 环境变量：
   PICO_SDK_PATH                SDK 路径，默认 <工具根>/sdk/<版本>
@@ -2124,7 +2237,7 @@ python build.py monitor    # 看串口输出
 python build.py info       # 打印当前工程信息
 python build.py check      # 检查编译依赖是否齐全
 python build.py clean      # 清理
-python build.py rename 新名  # 重命名工程（改目录名与 PROJECT_NAME）
+python build.py rename 新名  # 只改工程名（目录名自己改）
 ```
 
 编译只用 `<工程根目录>/toolchain` 里的编译器，系统全局装的 arm-none-eabi-gcc
