@@ -3258,7 +3258,8 @@ def picorc_entries(root, sdk_version):
         envs.append(("CMAKE_GENERATOR", "Ninja"))
     for d in sorted((root / "toolchain").glob("*")):
         if (d / "bin").is_dir():
-            name = "PICO_RISCV_TOOLCHAIN_PATH" if "riscv" in d.name else "PICO_ARM_TOOLCHAIN_PATH"
+            # 目录名可能是 RISCV_PICO_2_3_1_0 这种全大写，比较得忽略大小写
+            name = "PICO_RISCV_TOOLCHAIN_PATH" if "riscv" in d.name.lower() else "PICO_ARM_TOOLCHAIN_PATH"
             envs.append((name, d))
     return paths, envs
 
@@ -3327,6 +3328,20 @@ def rc_targets():
     return out
 
 
+def _sh_path(p):
+    """PATH 里该用的写法：Windows 盘符要转成 MSYS 的 /d/xxx
+
+    bash 按冒号切 PATH，"D:/x/y" 会被切成 "D" 和 "/x/y" 两条废路径，
+    所以 git bash 里只有 /d/x/y 认得；但 export 给 CMake 的变量反过来
+    只能留 D:/x/y，cmake.exe 不认 /d 开头。
+    """
+    s = str(p).replace("\\", "/")
+    m = re.match(r"^([A-Za-z]):(/.*)$", s)
+    if m and os.name == "nt":
+        return "/%s%s" % (m.group(1).lower(), m.group(2))
+    return s
+
+
 def write_picorc(root, sdk_version, platform_key, out_dir=None):
     """写 picorc / picorc.ps1，让当前终端也能直接用这些工具
 
@@ -3351,7 +3366,7 @@ def write_picorc(root, sdk_version, platform_key, out_dir=None):
         "",
     ]
     for p in reversed(paths):
-        sh.append('_picorc_prepend "%s"' % str(p).replace("\\", "/"))
+        sh.append('_picorc_prepend "%s"' % _sh_path(p))
     sh += ["", "export PATH", "unset -f _picorc_prepend", ""]
     for name, value in envs:
         sh.append('export %s="%s"' % (name, str(value).replace("\\", "/")))
